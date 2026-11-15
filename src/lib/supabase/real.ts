@@ -12,7 +12,11 @@
 //
 // احراز هویت با username: email = username + "@accounting.local"
 
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import {
+  createClient,
+  type SupabaseClient,
+  type SupportedStorage,
+} from "@supabase/supabase-js";
 import type {
   AccessGrant,
   Category,
@@ -30,13 +34,79 @@ export const realMode = !!(SUPABASE_URL && SUPABASE_ANON);
 
 let _client: SupabaseClient | null = null;
 
+// ---------------------------------------------------------------------------
+// نشست «بدون ماندگاری» — وقتی کاربر «مرا به خاطر بسپار» را تیک نمی‌زند،
+// نشست فقط در حافظه همین تب نگه داشته می‌شود و هرگز در localStorage نوشته نمی‌شود.
+// نسخه قبلی بلافاصله بعد از signIn کلیدهای sb-* را از localStorage پاک می‌کرد
+// و چون getSession در نسخه‌های جدید supabase-js از storage می‌خواند،
+// بلافاصله خطای «پروفایل کاربر یافت نشد» رخ می‌داد. این adapter مسئله را
+// ریشه‌ای حل می‌کند: نشست در حافظه سالم می‌ماند، فقط ماندگار نمی‌شود.
+// ---------------------------------------------------------------------------
+
+const SESSION_STORAGE_KEY = "accounting_v2_auth";
+const _memorySession = new Map<string, string>();
+let _sessionlessMode = false;
+
+function ls(): Storage | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+// storage سفارشی برای supabase-js — نوشتن به localStorage فقط وقتی مجاز است
+// که کاربر «مرا به خاطر بسپار» را تیک زده باشد.
+const memoryAwareStorage: SupportedStorage = {
+  getItem(key: string): string | null {
+    if (_memorySession.has(key)) return _memorySession.get(key) as string;
+    return ls()?.getItem(key) ?? null;
+  },
+  setItem(key: string, value: string): void {
+    _memorySession.set(key, value);
+    if (!_sessionlessMode) {
+      try {
+        ls()?.setItem(key, value);
+      } catch {
+        /* ignore */
+      }
+    }
+  },
+  removeItem(key: string): void {
+    _memorySession.delete(key);
+    try {
+      ls()?.removeItem(key);
+    } catch {
+      /* ignore */
+    }
+  },
+};
+
+// پاک‌کردن هر نشست قدیمی از localStorage (مثلاً نشست قبلیِ تیک‌خورده)
+function clearPersistedAuthKeys(): void {
+  const s = ls();
+  if (!s) return;
+  try {
+    s.removeItem(SESSION_STORAGE_KEY);
+    for (let i = s.length - 1; i >= 0; i--) {
+      const k = s.key(i);
+      if (k && k.startsWith("sb-")) s.removeItem(k);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function getClient(): SupabaseClient | null {
   if (!realMode) return null;
   if (_client) return _client;
   _client = createClient(SUPABASE_URL as string, SUPABASE_ANON as string, {
-    persistSession: true,
-    autoRefreshToken: true,
-    storageKey: "accounting_v2_auth",
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      storageKey: SESSION_STORAGE_KEY,
+      storage: memoryAwareStorage,
+    },
   });
   return _client;
 }
@@ -179,40 +249,31 @@ export async function signInWithUsername(
   const c = getClient();
   if (!c) throw new Error("حالت واقعی فعال نیست.");
   const email = username.trim().toLowerCase() + "@accounting.local";
+
+  // ★ حالت «بدون ماندگاری» قبل از ورود تعیین می‌شود تا نوشتن نشست در
+  //   localStorage از همان ابتدا مهار شود. نشست در حافظه همین تب سالم می‌ماند
+  //   (login، loadRealData و همه EFها کار می‌کنند) ولی با بستن تب/reload پاک است.
+  //   اگر نشست قدیمیِ تیک‌خورده‌ای در localStorage مانده، پاک می‌شود تا
+  //   reload بعدی خودکار وارد نشود.
+  _sessionlessMode = !rememberMe;
+  if (_sessionlessMode) clearPersistedAuthKeys();
+
   const { error } = await c.auth.signInWithPassword({ email, password });
   if (error) throw new Error(translateAuthError(error.message));
-  // ★ اگر کاربر «مرا به خاطر بسپار» را انتخاب نکرده، نشست را از
-  //   localStorage پاک می‌کنیم تا با بستن مرورگر/تب، نشست از بین برود.
-  //   در نشست فعلی (in-memory) کاربر لاگ‌این می‌ماند ولی بعد از reload
-  //   یا باز کردن مجدد برنامه، صفحه ورود نمایش داده می‌شود.
-  //   این رفتار برای جلوگیری از ورود خودکار در موبایل (که نشست‌ها
-  //   به‌شدت در localStorage حفظ می‌شوند) ضروری است.
-  if (!rememberMe) {
-    try {
-      // پاک کردن persisted session — auth.getSession هنوز در همان تب
-      //   نشست in-memory را برمی‌گرداند، ولی بعد از reload دیگر چیزی نیست.
-      const storageKey = "accounting_v2_auth";
-      if (typeof localStorage !== "undefined") {
-        // Supabase یک کلید با همین نام + یک کلید با prefix "sb-" می‌نویسد
-        localStorage.removeItem(storageKey);
-        // کلیدهای sb-... را هم پاک می‌کنیم
-        for (let i = localStorage.length - 1; i >= 0; i--) {
-          const k = localStorage.key(i);
-          if (k && (k.startsWith("sb-") || k === storageKey)) {
-            localStorage.removeItem(k);
-          }
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-  }
 }
 
 export async function signOutReal(): Promise<void> {
   const c = getClient();
-  if (!c) return;
-  await c.auth.signOut();
+  if (c) {
+    try {
+      await c.auth.signOut();
+    } catch {
+      /* ignore */
+    }
+  }
+  _memorySession.clear();
+  _sessionlessMode = false;
+  clearPersistedAuthKeys();
 }
 
 // بازیابی نشست ذخیره‌شده (برای refresh صفحه) — کاربر غیرفعال رد می‌شود
@@ -526,6 +587,33 @@ export async function triggerBackupEmailReal(): Promise<BackupResult> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "خطای سرور (" + res.status + ")");
   return data as BackupResult;
+}
+
+export interface RestoreResult {
+  ok: boolean;
+  restored: Record<string, number>;
+  message?: string;
+}
+
+// بازیابی از فایل بک‌آپ JSON — فراخوانی EF restore-backup (فقط ادمین)
+export async function restoreBackupReal(backup: unknown): Promise<RestoreResult> {
+  const c = getClient();
+  if (!c) throw new Error("حالت واقعی فعال نیست.");
+  const { data: sessionData } = await c.auth.getSession();
+  const token = sessionData.session?.access_token;
+  if (!token) throw new Error("احراز هویت نشده.");
+  const url = new URL(EF_BASE + "/restore-backup");
+  const res = await fetch(url.toString(), {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(backup),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "خطای سرور (" + res.status + ")");
+  return data as RestoreResult;
 }
 
 export async function adminCreateUserReal(input: {

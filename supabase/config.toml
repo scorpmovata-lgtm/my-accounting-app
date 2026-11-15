@@ -21,3 +21,6 @@ verify_jwt = false
 
 [functions.backup-email]
 verify_jwt = false
+
+[functions.restore-backup]
+verify_jwt = false

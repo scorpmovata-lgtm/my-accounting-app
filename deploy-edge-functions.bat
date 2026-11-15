@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM دیپلوی خودکار هر ۶ Edge Function — دفتر حساب کتاب v3.7
+REM دیپلوی خودکار هر ۷ Edge Function — دفتر حساب کتاب v3.۸
 REM ------------------------------------------------------------
 REM استفاده: در VS Code روی فایل دابل‌کلیک کنید یا در Terminal:
 REM   deploy-edge-functions.bat
@@ -14,7 +14,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 
 echo ════════════════════════════════════════════════
-echo  Deploy Edge Functions (6 functions)
+echo  Deploy Edge Functions (7 functions)
 echo ════════════════════════════════════════════════
 
 echo.
@@ -48,8 +48,13 @@ call supabase functions deploy backup-email
 if errorlevel 1 goto :error
 
 echo.
+echo ^> Deploy: restore-backup ...
+call supabase functions deploy restore-backup
+if errorlevel 1 goto :error
+
+echo.
 echo ════════════════════════════════════════════════
-echo  Done - all 6 functions deployed.
+echo  Done - all 7 functions deployed.
 echo ════════════════════════════════════════════════
 pause
 exit /b 0

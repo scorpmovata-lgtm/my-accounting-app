@@ -1,4 +1,4 @@
-# دفتر حساب کتاب — نسخه ۳.۷ (راهنمای کامل دیپلوی در VS Code)
+# دفتر حساب کتاب — نسخه ۳.۸ (راهنمای کامل دیپلوی در VS Code)
 
 این بسته شامل کل پروژه است. پوشه `supabase/functions/` دقیقاً با ساختار
 استاندارد Supabase CLI چیده شده، پس فقط کافی است آن را جایگزین پروژه محلی
@@ -8,7 +8,7 @@
 
 ```
 supabase/
-├── config.toml                      ← verify_jwt=false برای هر ۶ تابع
+├── config.toml                      ← verify_jwt=false برای هر ۷ تابع
 ├── schema-v2.sql                    ← فقط نصب از صفر
 ├── telegram-schema.sql              ← فقط نصب از صفر
 ├── schema-v3.sql                    ← مهاجرت v3 (برای نصب موجود کافی است)
@@ -18,7 +18,8 @@ supabase/
     ├── admin-users/index.ts         ← اصلاح حذف کاربر (v3.7)
     ├── admin-counterparties/index.ts
     ├── telegram-bot/index.ts
-    └── backup-email/index.ts        ← بک‌آپ ایمیل (v3.7)
+    ├── backup-email/index.ts        ← بک‌آپ ایمیل (v3.7)
+    └── restore-backup/index.ts      ← بازیابی از بک‌آپ (v3.8)
 ```
 
 **جایگزینی فایل‌های قبلی:** کل پوشه `supabase/` را از این ZIP بردارید و روی
@@ -41,7 +42,7 @@ supabase link --project-ref npmbfmbxjjvrnfapvaik
 - این اسکریپت idempotent است؛ اجرای مجدد خطا نمی‌دهد و داده‌ها حفظ می‌شوند.
 - (نصب از صفر: اول `schema-v2.sql` و `telegram-schema.sql` را اجرا کنید.)
 
-## گام ۲ — دیپلوی هر ۶ Edge Function
+## گام ۲ — دیپلوی هر ۷ Edge Function
 
 **راه ساده (اسکریپت آماده):**
 
@@ -61,6 +62,7 @@ supabase functions deploy admin-users
 supabase functions deploy admin-counterparties
 supabase functions deploy telegram-bot
 supabase functions deploy backup-email
+supabase functions deploy restore-backup
 ```
 
 نکات:
@@ -100,7 +102,7 @@ select cron.schedule('daily-backup-email', '30 22 * * *',
 ```bash
 npm install        # نصب وابستگی‌ها (xlsx در v3.7 اضافه شده)
 git add .
-git commit -m "v3.7 - full deploy package"
+git commit -m "v3.8 - full deploy package"
 git push origin main
 ```
 
@@ -109,12 +111,14 @@ Vercel خودکار Redeploy می‌کند. env vars قبلی همان‌ها م
 
 ## گام ۵ — تست سریع
 
-1. ورود vahid — نسخه فوتر باید ۳.۷ باشد.
+1. ورود vahid بدون تیک «مرا به خاطر بسپار» — باید بدون خطا وارد شود.
 2. ثبت/ویرایش/حذف تراکنش.
 3. «مدیریت سامانه» → حذف کاربر باید واقعاً حذف کند.
-4. «مدیریت سامانه» → بک‌آپ: دانلود JSON.
-5. «مدیریت سامانه» → اکسل: الگو، ورود، خروجی.
-6. موبایل: بدون تیک «مرا به خاطر بسپار» نباید خودکار وارد شود.
+4. «مدیریت سامانه» → بک‌آپ: دانلود JSON (برای بازیابی) + دانلود Excel چند‌شیت
+   (هر جدول در یک شیت جداگانه + فیلتر خودکار).
+5. «مدیریت سامانه» → بک‌آپ: بازیابی از فایل JSON (دیالوگ تأیید + پیش‌نمایش).
+6. «مدیریت سامانه» → اکسل: الگو، ورود، خروجی.
+7. موبایل: بدون تیک «مرا به خاطر بسپار» نباید خودکار وارد شود.
 
 ## حساب‌های نمایشی (فقط حالت mock — بدون env vars)
 

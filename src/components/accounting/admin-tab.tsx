@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ShieldCheck,
   Users,
@@ -1324,6 +1324,19 @@ function BackupSection() {
   const auditLogs = useAccountingStore((s) => s.auditLogs);
 
   const [emailSending, setEmailSending] = useState(false);
+  const restoreBackupAction = useAccountingStore((s) => s.restoreBackup);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [
+    restorePreview,
+    setRestorePreview,
+  ] = useState<{
+    data: Record<string, unknown>;
+    counts: Record<string, number>;
+    meta: Record<string, unknown> | null;
+    format: "app" | "raw";
+  } | null>(null);
+  const restoreInputRef = useRef<HTMLInputElement>(null);
 
   // بک‌آپ دستی — دانلود JSON با متاداده
   function handleDownloadBackup() {
@@ -1369,6 +1382,182 @@ function BackupSection() {
       title: "بک‌آپ دانلود شد",
       description: `فایل JSON شامل ${toPersianDigits(transactions.length.toString())} تراکنش و ${toPersianDigits(users.length.toString())} کاربر دانلود شد.`,
     });
+  }
+
+  // ------------------------------------------------------------------
+  // بک‌آپ Excel — هر جدول در یک شیت (تب) جداگانه
+  // (JSON برای بازیابی ماشینی است؛ Excel برای مطالعه، آرشیو و فیلتر)
+  // ------------------------------------------------------------------
+  function buildBackupSheet(rows: Record<string, unknown>[]): XLSX.WorkSheet {
+    if (!rows.length) {
+      const ws = XLSX.utils.aoa_to_sheet([["(بدون داده — این جدول خالی است)"]]);
+      ws["!cols"] = [{ wch: 36 }];
+      return ws;
+    }
+    const keys = Object.keys(rows[0]);
+    const aoa: unknown[][] = [keys];
+    for (const r of rows) {
+      aoa.push(
+        keys.map((k) => {
+          const v = r[k];
+          if (v === null || v === undefined) return "";
+          return typeof v === "object" ? JSON.stringify(v) : v;
+        })
+      );
+    }
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    // محاسبه عرض ستون‌ها بر اساس بلندترین مقدار
+    ws["!cols"] = keys.map((k) => {
+      let max = k.length;
+      for (const r of rows) {
+        const v = r[k];
+        const len =
+          v === null || v === undefined
+            ? 0
+            : String(typeof v === "object" ? JSON.stringify(v) : v).length;
+        if (len > max) max = len;
+      }
+      return { wch: Math.min(Math.max(max + 2, 8), 44) };
+    });
+    // فعال‌سازی فیلتر خودکار روی ردیف سرستون
+    ws["!autofilter"] = { ref: `A1:${XLSX.utils.encode_cell({ r: 0, c: Math.max(keys.length - 1, 0) })}` };
+    return ws;
+  }
+
+  function handleDownloadXlsxBackup() {
+    if (!currentUserId) return;
+    const now = new Date();
+    const tehranStr = now.toLocaleString("en-US", { timeZone: "Asia/Tehran" });
+    const wb = XLSX.utils.book_new();
+
+    const tables: Array<{ name: string; rows: Record<string, unknown>[] }> = [
+      {
+        name: "کاربران",
+        rows: users.map(({ password: _pw, ...rest }) => rest) as unknown as Record<string, unknown>[],
+      },
+      { name: "طرف‌حساب‌ها", rows: counterparties as unknown as Record<string, unknown>[] },
+      { name: "تراکنش‌ها", rows: transactions as unknown as Record<string, unknown>[] },
+      { name: "دسته‌بندی‌ها", rows: categories as unknown as Record<string, unknown>[] },
+      { name: "کامنت‌ها", rows: comments as unknown as Record<string, unknown>[] },
+      { name: "دسترسی‌ها", rows: grants as unknown as Record<string, unknown>[] },
+      { name: "گزارش‌ها", rows: auditLogs as unknown as Record<string, unknown>[] },
+    ];
+
+    // شیت ۱: خلاصه
+    const summary: unknown[][] = [
+      ["بک‌آپ دفتر حساب کتاب", ""],
+      ["نسخه سامانه", APP_VERSION],
+      ["زمان تولید (تهران)", tehranStr],
+      ["حالت", realMode ? "تولید (Supabase)" : "نمایشی (Mock)"],
+      ["تولید توسط (کاربر)", currentUserId],
+      ["", ""],
+      ["جدول", "تعداد ردیف"],
+    ];
+    for (const t of tables) {
+      summary.push([t.name, t.rows.length]);
+    }
+    const wsSummary = XLSX.utils.aoa_to_sheet(summary);
+    wsSummary["!cols"] = [{ wch: 26 }, { wch: 16 }];
+    XLSX.utils.book_append_sheet(wb, wsSummary, "خلاصه");
+
+    // شیت‌های بعدی: هر جدول یک شیت جداگانه
+    for (const t of tables) {
+      const ws = buildBackupSheet(t.rows);
+      // نام شیت: حداکثر ۳۱ کاراکتر، بدون کاراکترهای ممنوعه
+      const safeName = t.name.replace(/[\\/?*[\]:]/g, "").slice(0, 31);
+      XLSX.utils.book_append_sheet(wb, ws, safeName || "جدول");
+    }
+
+    XLSX.writeFile(
+      wb,
+      `backup-dafter-${tehranStr.replace(/[/ :,]/g, "-")}-v${APP_VERSION}.xlsx`
+    );
+    toast({
+      title: "بک‌آپ Excel دانلود شد",
+      description: `فایل اکسل با ${toPersianDigits(String(tables.length + 1))} شیت (خلاصه + ${toPersianDigits(String(tables.length))} جدول) — ${toPersianDigits(transactions.length.toString())} تراکنش — هر بخش در شیت جداگانه.`,
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // بازیابی از فایل بک‌آپ JSON
+  // ------------------------------------------------------------------
+  async function handleRestoreFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // اجازه انتخاب دوباره همان فایل
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text) as Record<string, unknown>;
+      const format: "app" | "raw" | null = Array.isArray(data.user_profiles)
+        ? "raw"
+        : Array.isArray(data.users) && Array.isArray(data.counterparties)
+          ? "app"
+          : null;
+      if (!format) {
+        toast({
+          title: "فایل نامعتبر است",
+          description: "ساختار فایل بک‌آپ شناخته نشد — فایل خروجی همین سامانه را انتخاب کنید.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const cnt = (k: string) => (Array.isArray(data[k]) ? (data[k] as unknown[]).length : 0);
+      const counts: Record<string, number> =
+        format === "app"
+          ? {
+              users: cnt("users"),
+              counterparties: cnt("counterparties"),
+              transactions: cnt("transactions"),
+              categories: cnt("categories"),
+              comments: cnt("comments"),
+              grants: cnt("grants"),
+              auditLogs: cnt("auditLogs"),
+            }
+          : {
+              users: cnt("user_profiles"),
+              counterparties: cnt("counterparties"),
+              transactions: cnt("transactions"),
+              categories: cnt("categories"),
+              comments: cnt("transaction_comments"),
+              grants: cnt("counterparty_access"),
+              auditLogs: cnt("audit_logs"),
+              telegramLinks: cnt("telegram_links"),
+            };
+      setRestorePreview({
+        data,
+        counts,
+        meta: (data.meta as Record<string, unknown>) ?? null,
+        format,
+      });
+      setRestoreOpen(true);
+    } catch {
+      toast({
+        title: "خطا در خواندن فایل",
+        description: "فایل انتخاب‌شده JSON معتبر نیست.",
+        variant: "destructive",
+      });
+    }
+  }
+
+  async function handleRestoreConfirm() {
+    if (!restorePreview || !currentUserId || restoring) return;
+    setRestoring(true);
+    const res = await restoreBackupAction(restorePreview.data, currentUserId);
+    setRestoring(false);
+    if (res.ok) {
+      toast({
+        title: "بازیابی انجام شد",
+        description: res.message ?? "داده‌ها از بک‌آپ بازگردانده شدند.",
+      });
+      setRestoreOpen(false);
+      setRestorePreview(null);
+    } else {
+      toast({
+        title: "خطا در بازیابی",
+        description: res.error ?? "خطای ناشناخته",
+        variant: "destructive",
+      });
+    }
   }
 
   // بک‌آپ به ایمیل (فقط حالت واقعی) — فراخوانی EF backup-email
@@ -1428,8 +1617,9 @@ function BackupSection() {
           </Badge>
         </CardTitle>
         <CardDescription>
-          بک‌آپ دستی به‌صورت فایل JSON با تاریخ، ساعت دقیقه و نسخه سامانه — یا
-          بک‌آپ خودکار روزانه به ایمیل.
+          بک‌آپ دستی: JSON برای بازیابی + Excel با هر جدول در یک شیت (تب) جداگانه.
+          شامل تاریخ، ساعت دقیقه و نسخه سامانه. همچنین بازیابی از فایل بک‌آپ یا
+          ارسال خودکار روزانه به ایمیل.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -1462,14 +1652,23 @@ function BackupSection() {
         </div>
 
         {/* دکمه‌های بک‌آپ دستی و ایمیل */}
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <Button
             onClick={handleDownloadBackup}
             className="h-11"
             disabled={!currentUserId}
           >
             <Download className="h-4 w-4 ml-2" />
-            دانلود بک‌آپ JSON
+            بک‌آپ JSON
+          </Button>
+          <Button
+            onClick={handleDownloadXlsxBackup}
+            variant="outline"
+            className="h-11"
+            disabled={!currentUserId}
+          >
+            <FileSpreadsheet className="h-4 w-4 ml-2" />
+            بک‌آپ Excel (چند شیت)
           </Button>
           <Button
             onClick={handleEmailBackup}
@@ -1483,9 +1682,114 @@ function BackupSection() {
             ) : (
               <Mail className="h-4 w-4 ml-2" />
             )}
-            ارسال بک‌آپ به ایمیل
+            ارسال به ایمیل
           </Button>
         </div>
+
+        {/* بازیابی از فایل بک‌آپ */}
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 dark:border-amber-400/30 dark:bg-amber-400/10">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-sm font-semibold">
+                <Upload className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                بازیابی از فایل بک‌آپ
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                فایل JSON بک‌آپ (خروجی همین سامانه یا ایمیل خودکار) را بارگذاری کنید؛
+                به‌صورت «ادغام» بازیابی می‌شود: ردیف‌های حذف‌شده بازمی‌گردند و ردیف‌های
+                موجود با نسخه بک‌آپ به‌روزرسانی می‌شوند.
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              className="h-10 shrink-0 border-amber-500/60 text-amber-700 hover:bg-amber-500/10 dark:text-amber-400"
+              disabled={!currentUserId || restoring}
+              onClick={() => restoreInputRef.current?.click()}
+            >
+              {restoring ? (
+                <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4 ml-2" />
+              )}
+              انتخاب فایل بک‌آپ
+            </Button>
+          </div>
+          {/* input مخفی فایل */}
+          <input
+            ref={restoreInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={handleRestoreFileChosen}
+            aria-label="انتخاب فایل بک‌آپ JSON"
+          />
+        </div>
+
+        {/* دیالوگ تأیید بازیابی */}
+        <AlertDialog open={restoreOpen} onOpenChange={setRestoreOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="flex items-center gap-2">
+                <Upload className="h-4.5 w-4.5 text-amber-600" />
+                تأیید بازیابی از بک‌آپ
+              </AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-3 text-sm leading-relaxed">
+                  {restorePreview && (
+                    <>
+                      <div className="rounded-lg border bg-muted/40 p-2.5 text-xs space-y-1">
+                        {!!restorePreview.meta?.generatedAtTehran && (
+                          <div dir="ltr" className="font-mono">
+                            generatedAt: {String(restorePreview.meta.generatedAtTehran)}
+                          </div>
+                        )}
+                        {!!restorePreview.meta?.version && (
+                          <div dir="ltr" className="font-mono">
+                            version: {String(restorePreview.meta.version)} — {restorePreview.format === "raw" ? "raw" : "app"}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {Object.entries(restorePreview.counts).map(([k, v]) => (
+                            <Badge key={k} variant="secondary" className="text-[10px]" dir="ltr">
+                              {k}: {v}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                      <p className="font-medium text-foreground">
+                        بازیابی به‌صورت ادغام (upsert) انجام می‌شود:
+                      </p>
+                      <ul className="list-disc pe-5 space-y-1 text-xs text-muted-foreground">
+                        <li>ردیف‌های حذف‌شده بعد از بک‌آپ، دوباره بازمی‌گردند</li>
+                        <li>ردیف‌های موجود با نسخه بک‌آپ به‌روزرسانی می‌شوند</li>
+                        <li>داده‌های جدیدترِ بعد از بک‌آپ حذف نمی‌شوند</li>
+                        <li>کاربرانِ حذف‌شده از احراز هویت بازسازی نمی‌شوند</li>
+                      </ul>
+                    </>
+                  )}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={restoring}>انصراف</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={(e) => {
+                  e.preventDefault();
+                  void handleRestoreConfirm();
+                }}
+                className="bg-amber-600 text-white hover:bg-amber-700"
+                disabled={restoring}
+              >
+                {restoring ? (
+                  <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+                ) : (
+                  <Upload className="h-4 w-4 ml-2" />
+                )}
+                بازیابی کن
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {/* اطلاعات بک‌آپ خودکار */}
         <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs leading-relaxed">

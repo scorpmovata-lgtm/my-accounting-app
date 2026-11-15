@@ -16,6 +16,8 @@ import {
   Clock,
   Sparkles,
   History,
+  FolderTree,
+  FolderInput,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +39,7 @@ import {
   ADMIN_USERS_FN_V3,
   ADMIN_COUNTERPARTIES_FN_V3,
   BACKUP_EMAIL_FN_V3,
+  RESTORE_BACKUP_FN_V3,
   DEPLOYMENT_STEPS_V3,
 } from "@/lib/deployment/v3-artifacts";
 import { TELEGRAM_BOT_FN_V3 } from "@/lib/deployment/v3-artifacts";
@@ -54,6 +57,8 @@ interface ArtifactBlock {
   id: string;
   title: string;
   filename: string;
+  /** مسیر مقصد برای کپی در پروژه محلی (VS Code) */
+  targetPath?: string;
   language: string;
   code: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -65,6 +70,7 @@ const ARTIFACTS: ArtifactBlock[] = [
     id: "schema-v3",
     title: "۱) مهاجرت SQL نسخه ۳ (الزامی — همه نصب‌ها)",
     filename: "schema-v3.sql",
+    targetPath: "Supabase Dashboard → SQL Editor (Run)",
     language: "sql",
     code: SCHEMA_SQL_V3,
     icon: Database,
@@ -74,7 +80,8 @@ const ARTIFACTS: ArtifactBlock[] = [
   {
     id: "create-txn",
     title: "۲) Edge Function: create-transaction (v3)",
-    filename: "create-transaction.ts",
+    filename: "index.ts",
+    targetPath: "supabase/functions/create-transaction/index.ts",
     language: "typescript",
     code: CREATE_TRANSACTION_FN_V3,
     icon: FunctionSquare,
@@ -84,7 +91,8 @@ const ARTIFACTS: ArtifactBlock[] = [
   {
     id: "manage-txn",
     title: "۲-ب) Edge Function: manage-transaction (جدید در v3.۵)",
-    filename: "manage-transaction.ts",
+    filename: "index.ts",
+    targetPath: "supabase/functions/manage-transaction/index.ts",
     language: "typescript",
     code: MANAGE_TRANSACTION_FN_V3,
     icon: FunctionSquare,
@@ -94,17 +102,19 @@ const ARTIFACTS: ArtifactBlock[] = [
   {
     id: "admin-users",
     title: "۳) Edge Function: admin-users (v3)",
-    filename: "admin-users.ts",
+    filename: "index.ts",
+    targetPath: "supabase/functions/admin-users/index.ts",
     language: "typescript",
     code: ADMIN_USERS_FN_V3,
     icon: FunctionSquare,
     description:
-      "مدیریت کاربران + فعال/غیرفعال‌سازی (is_active).",
+      "مدیریت کاربران + فعال/غیرفعال‌سازی (is_active) + اصلاح حذف کاربر با پاک‌سازی FK (v3.7).",
   },
   {
     id: "admin-cp",
     title: "۴) Edge Function: admin-counterparties (v3)",
-    filename: "admin-counterparties.ts",
+    filename: "index.ts",
+    targetPath: "supabase/functions/admin-counterparties/index.ts",
     language: "typescript",
     code: ADMIN_COUNTERPARTIES_FN_V3,
     icon: FunctionSquare,
@@ -114,7 +124,8 @@ const ARTIFACTS: ArtifactBlock[] = [
   {
     id: "telegram-bot",
     title: "۵) Edge Function: ربات تلگرام (v3)",
-    filename: "telegram-bot.ts",
+    filename: "index.ts",
+    targetPath: "supabase/functions/telegram-bot/index.ts",
     language: "typescript",
     code: TELEGRAM_BOT_FN_V3,
     icon: Send,
@@ -124,7 +135,8 @@ const ARTIFACTS: ArtifactBlock[] = [
   {
     id: "backup-email",
     title: "۶) Edge Function: backup-email (جدید در v3.۷)",
-    filename: "backup-email.ts",
+    filename: "index.ts",
+    targetPath: "supabase/functions/backup-email/index.ts",
     language: "typescript",
     code: BACKUP_EMAIL_FN_V3,
     icon: Database,
@@ -132,9 +144,21 @@ const ARTIFACTS: ArtifactBlock[] = [
       "بک‌آپ دستی (دانلود JSON) و بک‌آپ خودکار روزانه به ایمیل (با Resend + pg_cron). Verify JWT خاموش.",
   },
   {
+    id: "restore-backup",
+    title: "۶-ب) Edge Function: restore-backup (جدید در v3.۸)",
+    filename: "index.ts",
+    targetPath: "supabase/functions/restore-backup/index.ts",
+    language: "typescript",
+    code: RESTORE_BACKUP_FN_V3,
+    icon: Database,
+    description:
+      "بازیابی داده‌ها از فایل بک‌آپ JSON (فرمت اپ یا ایمیل خودکار) به‌صورت ادغام (upsert) — فقط ادمین. Verify JWT خاموش.",
+  },
+  {
     id: "schema-v2",
     title: "۶) SQL Schema نسخه ۲ (فقط نصب از صفر)",
     filename: "schema-v2.sql",
+    targetPath: "Supabase Dashboard → SQL Editor (فقط نصب از صفر)",
     language: "sql",
     code: SCHEMA_SQL_V2,
     icon: Database,
@@ -145,6 +169,7 @@ const ARTIFACTS: ArtifactBlock[] = [
     id: "telegram-schema",
     title: "۷) SQL تلگرام (فقط نصب از صفر)",
     filename: "telegram-schema.sql",
+    targetPath: "Supabase Dashboard → SQL Editor (فقط نصب از صفر)",
     language: "sql",
     code: TELEGRAM_SCHEMA_SQL,
     icon: Database,
@@ -295,7 +320,7 @@ export function SetupTab() {
             راه‌اندازی نسخه ۳.۰ روی Supabase
           </CardTitle>
           <CardDescription>
-            نصب موجود: فقط مصنوعه ۱ (مهاجرت SQL) را اجرا و چهار Edge Function را
+            نصب موجود: فقط مصنوعه ۱ (مهاجرت SQL) را اجرا و هفت Edge Function را
             با نسخه v3 جایگزین کنید. نصب از صفر: ۶ و ۷ را هم قبل از ۱ اجرا
             کنید. در پایان کد frontend (دکمه دانلود پایین) را به GitHub/Vercel
             ببرید.
@@ -304,7 +329,7 @@ export function SetupTab() {
         <CardContent className="pt-0 space-y-3">
           {/* دانلود کد frontend */}
           <a
-            href="/my-accounting-app-v2.zip?v=22"
+            href="/my-accounting-app-v2.zip?v=25"
             download
             className="flex items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/10 p-3 transition-colors hover:bg-primary/20 dark:border-primary/30 dark:bg-primary/15 dark:hover:bg-primary/25"
           >
@@ -317,12 +342,26 @@ export function SetupTab() {
                   دانلود کد frontend نسخه {toPersianDigits(APP_VERSION)}
                 </div>
                 <div className="text-[11px] text-primary">
-                  فایل ZIP — شامل پوشه src/ + supabase/ + پیکربندی + README
+                  ZIP — شامل src/ + supabase/ (۷ فایل index.ts) + اسکریپت دیپلوی خودکار + README
                 </div>
               </div>
             </div>
-            <Badge className="bg-primary text-primary-foreground">my-accounting-app-v2.zip (v3)</Badge>
+            <Badge className="bg-primary text-primary-foreground">my-accounting-app-v2.zip (v3.8)</Badge>
           </a>
+          <div className="rounded-md bg-muted/50 border p-3 text-xs text-foreground space-y-1">
+            <div className="flex items-center gap-1.5 font-medium">
+              <FolderTree className="h-3.5 w-3.5 text-primary" />
+              داخل ZIP — ساختار آماده برای VS Code
+            </div>
+            <p className="leading-relaxed">
+              پوشه <code className="font-mono" dir="ltr">supabase/functions/&lt;نام&gt;/index.ts</code>{" "}
+              دقیقاً با ساختار استاندارد Supabase CLI چیده شده؛ کل پوشه{" "}
+              <code className="font-mono" dir="ltr">supabase/</code> را روی پروژه محلی کپی کنید تا هر{" "}
+              <code className="font-mono" dir="ltr">index.ts</code> جایگزین قبلی شود، بعد با{" "}
+              <code className="font-mono" dir="ltr">deploy-edge-functions.sh</code> (یا{" "}
+              <code className="font-mono" dir="ltr">.bat</code> در ویندوز) هر ۷ تابع یک‌جا دیپلوی می‌شوند.
+            </p>
+          </div>
           <div className="rounded-md bg-primary/5 border border-primary/25 p-3 text-xs text-foreground space-y-1 dark:bg-primary/10 dark:border-primary/25">
             <div className="flex items-center gap-1.5 font-medium">
               <Server className="h-3.5 w-3.5" />
@@ -356,6 +395,15 @@ export function SetupTab() {
                     <Icon className="h-4 w-4 text-primary shrink-0" />
                     {block.title}
                   </CardTitle>
+                  {block.targetPath && (
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <FolderInput className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span>محل کپی:</span>
+                      <code className="font-mono rounded bg-muted px-1.5 py-0.5" dir="ltr">
+                        {block.targetPath}
+                      </code>
+                    </div>
+                  )}
                   <CardDescription className="mt-1">
                     {block.description}
                   </CardDescription>
@@ -445,7 +493,7 @@ export function SetupTab() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="max-h-40 overflow-auto scrollbar-persian bg-muted/40 dark:bg-muted/20 rounded-md">
+          <div className="max-h-56 overflow-auto scrollbar-persian bg-muted/40 dark:bg-muted/20 rounded-md">
             <pre
               dir="ltr"
               className="text-left text-[11px] leading-relaxed font-mono p-3 whitespace-pre"
@@ -453,22 +501,29 @@ export function SetupTab() {
 {`# نصب CLI (اگر ندارید)
 npm install -g supabase
 
-# ورود به پروژه
+# ورود به پروژه (فقط بار اول)
 supabase login
 supabase link --project-ref <PROJECT_REF>
 
-# ⚠️ نیازی به mkdir و ساخت فایل نیست!
-# هر سه تابع از قبل در پوشه supabase/functions/ داخل zip هستند.
-# فقط از ریشه پروژه دیپلوی کنید:
+# راه ۱) دیپلوی خودکار هر ۶ تابع با اسکریپت داخل zip:
+bash deploy-edge-functions.sh        # ویندوز: deploy-edge-functions.bat
 
+# راه ۲) دیپلوی دستی تک‌به‌تک:
 supabase functions deploy create-transaction
+supabase functions deploy manage-transaction
 supabase functions deploy admin-users
 supabase functions deploy admin-counterparties
+supabase functions deploy telegram-bot
+supabase functions deploy backup-email
+supabase functions deploy restore-backup
 
-# ✅ گام secrets حذف شد! نسخه‌های جدید CLI
-# کلید service_role را خودکار داخل توابع تزریق می‌کنند.
-# اگر پیام «Env name cannot start with SUPABASE_» دیدید،
-# کاملاً طبیعی است — نیازی به هیچ کاری نیست.`}
+# Secret تلگرام (اگر ربات فعال است)
+supabase secrets set TELEGRAM_BOT_TOKEN=...
+
+# ✅ نیازی به mkdir و ساخت فایل نیست!
+# هر ۷ تابع از قبل با ساختار supabase/functions/<name>/index.ts داخل zip هستند.
+# پیام «Env name cannot start with SUPABASE_» طبیعی است —
+# کلید service_role خودکار داخل توابع تزریق می‌شود.`}
             </pre>
           </div>
         </CardContent>

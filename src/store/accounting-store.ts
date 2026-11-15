@@ -62,6 +62,7 @@ import {
   adminDeleteCounterpartyReal,
   adminGrantCpReal,
   adminRevokeCpReal,
+  restoreBackupReal,
 } from "@/lib/supabase/real";
 
 // ---------------------------------------------------------------------------
@@ -129,6 +130,7 @@ interface AccountingState {
   clearAuthError: () => void;
   initRealSession: () => Promise<void>;
   loadRealData: () => Promise<void>;
+  restoreBackup: (data: unknown, actorId: string) => Promise<Result & { message?: string }>;
 
   // مدیریت کاربران (ادمین)
   addUser: (input: AddUserInput, actorId: string) => Promise<Result & { user?: User }>;
@@ -417,6 +419,85 @@ export const useAccountingStore = create<AccountingState>((set, get) => ({
     } catch (e) {
       console.error("loadRealData error:", e);
     }
+  },
+
+  // -------------------------------------------------------------------------
+  // بازیابی از بک‌آپ (ادمین)
+  //   - حالت واقعی: فراخوانی Edge Function restore-backup (upsert در دیتابیس)
+  //   - حالت موک: ادغام مستقیم داده فایل بک‌آپ در استور
+  // -------------------------------------------------------------------------
+  restoreBackup: async (data, actorId) => {
+    const state = get();
+    const actorName = findActorName(state.users, actorId);
+
+    // اعتبارسنجی ساختار فایل بک‌آپ
+    const d = data as Record<string, unknown> | null;
+    const isAppFormat =
+      !!d && Array.isArray(d.users) && Array.isArray(d.counterparties) && Array.isArray(d.transactions);
+    const isRawFormat = !!d && Array.isArray(d.user_profiles);
+    if (!isAppFormat && !isRawFormat) {
+      return {
+        ok: false,
+        error: "ساختار فایل بک‌آپ شناخته نشد — فایل خروجی همین سامانه را انتخاب کنید.",
+      };
+    }
+
+    // ---- حالت واقعی ----
+    if (state.realMode) {
+      try {
+        const res = await restoreBackupReal(data);
+        await get().loadRealData();
+        const total = Object.values(res.restored || {}).reduce((a, b) => a + b, 0);
+        return {
+          ok: true,
+          message: `${total} ردیف بازیابی شد.` + (res.message ? ` ${res.message}` : ""),
+        };
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "خطا" };
+      }
+    }
+
+    // ---- حالت موک (فقط فرمت اپ) ----
+    if (!isAppFormat) {
+      return {
+        ok: false,
+        error: "در حالت نمایشی فقط فایل بک‌آپ خروجی همین سامانه (فرمت اپ) پشتیبانی می‌شود.",
+      };
+    }
+    const b = d as {
+      users: User[];
+      counterparties: Counterparty[];
+      transactions: Transaction[];
+      categories?: Category[];
+      comments?: TxnCommentRow[];
+      grants?: AccessGrant[];
+      auditLogs?: AuditLogEntry[];
+    };
+    const now = new Date().toISOString();
+    const log: AuditLogEntry = {
+      id: uid("audit"),
+      actorId,
+      actorName,
+      action: "RESTORE_BACKUP",
+      entityType: "Backup",
+      entityId: "backup",
+      result: "success",
+      details: `بازیابی بک‌آپ — ${b.users.length} کاربر، ${b.counterparties.length} طرف‌حساب، ${b.transactions.length} تراکنش`,
+      createdAt: now,
+    };
+    set({
+      users: b.users,
+      counterparties: b.counterparties,
+      transactions: b.transactions,
+      categories: b.categories ?? state.categories,
+      comments: b.comments ?? state.comments,
+      grants: b.grants ?? state.grants,
+      auditLogs: [log, ...state.auditLogs],
+    });
+    return {
+      ok: true,
+      message: `${b.transactions.length} تراکنش و ${b.users.length} کاربر بازیابی شد.`,
+    };
   },
 
   // -------------------------------------------------------------------------
