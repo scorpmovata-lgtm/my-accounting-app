@@ -996,7 +996,12 @@ function DeletePrivateCpDialog({
     }
     toast({
       title: "حذف شد",
-      description: `«${cp.displayName}» از طرف‌حساب‌های شخصی شما حذف شد.`,
+      description:
+        txnCount > 0
+          ? `«${cp.displayName}» و ${toPersianDigits(
+              txnCount.toString()
+            )} تراکنشِ مرتبط حذف شدند.`
+          : `«${cp.displayName}» از طرف‌حساب‌های شخصی شما حذف شد.`,
     });
   }
 
@@ -1018,16 +1023,21 @@ function DeletePrivateCpDialog({
             <AlertCircle className="h-5 w-5 text-rose-600" />
             حذف طرف‌حساب «{cp.displayName}»؟
           </AlertDialogTitle>
-          <AlertDialogDescription>
-            {txnCount > 0 ? (
-              <span className="text-amber-700 dark:text-amber-400">
-                این طرف‌حساب {toPersianDigits(txnCount.toString())} تراکنش
-                ثبت‌شده دارد؛ تا زمانی که تراکنش‌های آن حذف نشوند، امکان حذف
-                آن وجود ندارد.
+          <AlertDialogDescription asChild>
+            <div className="space-y-2 text-sm leading-relaxed">
+              <span className="block font-medium text-rose-700 dark:text-rose-400">
+                با حذف طرف حساب، تمام تراکنش‌های ثبت‌شده برای وی نیز حذف خواهد شد.
               </span>
-            ) : (
-              "این عملیات قابل بازگشت نیست. این طرف‌حساب فقط در دفتر خودتان قابل استفاده بود. آیا مطمئن هستید؟"
-            )}
+              {txnCount > 0 ? (
+                <span className="block text-amber-700 dark:text-amber-400">
+                  این طرف‌حساب {toPersianDigits(txnCount.toString())} تراکنش
+                  ثبت‌شده دارد که همگی به‌همراه طرف‌حساب حذف می‌شوند.
+                </span>
+              ) : null}
+              <span className="block text-muted-foreground">
+                این عملیات قابل بازگشت نیست. آیا مطمئن هستید؟
+              </span>
+            </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -1035,7 +1045,6 @@ function DeletePrivateCpDialog({
           <AlertDialogAction
             onClick={handleDelete}
             className="bg-rose-600 hover:bg-rose-700"
-            disabled={txnCount > 0}
           >
             حذف
           </AlertDialogAction>

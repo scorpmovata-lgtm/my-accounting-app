@@ -7,7 +7,7 @@
 // منطق تب‌ها، نقش‌ها و دسترسی‌ها بدون تغییر حفظ شده است.
 
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpenText,
   Moon,
@@ -28,6 +28,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Home,
+  AlertCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,6 +38,16 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { useAccountingStore } from "@/store/accounting-store";
 import { toPersianDigits } from "@/lib/accounting/jalali";
@@ -120,6 +131,26 @@ export function AppShell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [txDialogOpen, setTxDialogOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [showExitDialog, setShowExitDialog] = useState(false);
+
+  // مقادیر محاسبه‌شده (قبل از effects چون history effect به isLoggedIn وابسته است)
+  const currentUser = users.find((u) => u.id === currentUserId);
+  const isLoggedIn = authStatus === "authenticated" && !!currentUser;
+  const isAdmin = isLoggedIn && currentUser?.role === "admin";
+  const isBalanceOnly =
+    isLoggedIn && currentUser?.role === "user" && currentUser?.scope === "balance_only";
+
+  // --- مدیریت دکمه Back موبایل (history interception) ---
+  // پشته‌ی تاریخچهٔ تب‌ها برای بازگشت به ویوی قبلی
+  const tabStackRef = useRef<TabValue[]>(["dashboard"]);
+  // refهای همگام با state برای خواندن در popstate handler (که یک‌بار ثبت می‌شود)
+  const menuOpenRef = useRef(false);
+  const txDialogOpenRef = useRef(false);
+  const showExitDialogRef = useRef(false);
+  const exitingRef = useRef(false); // پرچم خروج عمدی — اجازه می‌دهد browser واقعاً خارج شود
+  useEffect(() => { menuOpenRef.current = menuOpen; }, [menuOpen]);
+  useEffect(() => { txDialogOpenRef.current = txDialogOpen; }, [txDialogOpen]);
+  useEffect(() => { showExitDialogRef.current = showExitDialog; }, [showExitDialog]);
 
   // بازیابی نشست ذخیره‌شده هنگام mount (فقط حالت واقعی)
   useEffect(() => {
@@ -128,11 +159,46 @@ export function AppShell() {
     }
   }, []);
 
-  const currentUser = users.find((u) => u.id === currentUserId);
-  const isLoggedIn = authStatus === "authenticated" && !!currentUser;
-  const isAdmin = isLoggedIn && currentUser?.role === "admin";
-  const isBalanceOnly =
-    isLoggedIn && currentUser?.role === "user" && currentUser?.scope === "balance_only";
+  // ثبت محافظ history + شنونده popstate — فقط هنگام احراز هویت
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    if (typeof window === "undefined") return;
+
+    // یک ورودی محافظ به history اضافه می‌کنیم تا دکمه Back توسط ما intercept شود
+    window.history.pushState({ appGuard: true }, "");
+    tabStackRef.current = ["dashboard"];
+
+    const onPopState = () => {
+      // خروج عمدی — اجازه می‌دهیم browser به صفحهٔ قبلی برگردد
+      if (exitingRef.current) return;
+
+      // محافظ را دوباره push می‌کنیم تا در اپ بمانیم
+      window.history.pushState({ appGuard: true }, "");
+
+      // اول: اگر دیالوگ خروج باز است، کاری نکن (از باز شدن مجدد جلوگیری)
+      if (showExitDialogRef.current) return;
+
+      // دوم: بستن overlayهای باز (منوی موبایل، دیالوگ تراکنش)
+      if (menuOpenRef.current) { setMenuOpen(false); return; }
+      if (txDialogOpenRef.current) { setTxDialogOpen(false); return; }
+
+      // سوم: بازگشت به تب قبلی اگر در پشته هست
+      const stack = tabStackRef.current;
+      if (stack.length > 1) {
+        stack.pop();
+        setTab(stack[stack.length - 1]);
+        return;
+      }
+
+      // چهارم: در تب ریشه — دیالوگ تأیید خروج
+      setShowExitDialog(true);
+    };
+
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [isLoggedIn]);
 
   // صفحه بارگذاری هنگام بررسی نشست (حالت واقعی)
   if (authStatus === "loading") {
@@ -162,6 +228,11 @@ export function AppShell() {
   function selectTab(value: TabValue) {
     setTab(value);
     setMenuOpen(false);
+    // ثبت در پشته‌ی تاریخچه برای بازگشت با دکمه Back
+    const stack = tabStackRef.current;
+    if (stack[stack.length - 1] !== value) {
+      stack.push(value);
+    }
   }
 
   async function handleLogout() {
@@ -169,6 +240,30 @@ export function AppShell() {
     toast({ title: "خروج انجام شد", description: "نشست شما بسته شد." });
     setTab("dashboard");
     setMenuOpen(false);
+    tabStackRef.current = ["dashboard"];
+  }
+
+  // --- دیالوگ تأیید خروج از اپ ---
+  function handleConfirmExit() {
+    setShowExitDialog(false);
+    exitingRef.current = true;
+    // محافظ را حذف می‌کنیم تا browser واقعاً خارج شود
+    // در حالت standalone PWA: window.close اپ را می‌بندد
+    // در حالت مرورگر: history.back به صفحهٔ قبلی می‌رود
+    const isStandalone =
+      typeof window !== "undefined" &&
+      window.matchMedia("(display-mode: standalone)").matches;
+    if (isStandalone) {
+      window.close();
+    }
+    setTimeout(() => {
+      if (typeof window !== "undefined") window.history.back();
+    }, 100);
+  }
+
+  function handleCancelExit() {
+    setShowExitDialog(false);
+    // محافظ از قبل دوباره push شده است (در popstate handler) — نیازی به کار اضافه نیست
   }
 
   const visibleNavItems = ALL_NAV_ITEMS.filter((item) => {
@@ -575,6 +670,33 @@ export function AppShell() {
         {!isBalanceOnly && (
           <TransactionFormDialog open={txDialogOpen} onOpenChange={setTxDialogOpen} />
         )}
+
+        {/* دیالوگ تأیید خروج از اپ (دکمه Back در تب ریشه) */}
+        <AlertDialog open={showExitDialog} onOpenChange={(o) => { if (!o) handleCancelExit(); }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="flex items-center gap-2">
+                <AlertCircle className="h-5 w-5 text-amber-600" />
+                آیا قصد خروج از برنامه را دارید؟
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                با تأیید، از محیط اپ خارج می‌شوید. برای ورود مجدد باید نام کاربری و
+                رمز عبور را وارد کنید (مگر اینکه قبلاً «مرا به خاطر بسپار» را فعال
+                کرده باشید).
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel onClick={handleCancelExit}>ماندن در اپ</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={handleConfirmExit}
+                className="bg-rose-600 hover:bg-rose-700"
+              >
+                <LogOut className="h-4 w-4 ml-1.5" />
+                خروج
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {/* فوتر — با mt-auto همیشه کف صفحه، بدون پوشاندن محتوا */}
         <footer className="mt-auto border-t bg-card/80 backdrop-blur-sm">

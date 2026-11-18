@@ -178,46 +178,25 @@ async function sendEmailWithResend(opts: {
   html: string;
   attachment: { filename: string; content: string };
 }): Promise<void> {
-  // Resend API نیاز به فرمت multipart/form-data دارد وقتی فایل پیوست داریم.
-  // برای سادگی، از Base64 در content استفاده می‌کنیم.
-  const boundary = "----zbackup" + Math.random().toString(36).slice(2);
+  // Resend API فقط JSON می‌پذیرد (نه multipart/form-data).
+  // پیوست فایل به‌صورت base64 در آرایه attachments ارسال می‌شود.
   const base64Content = btoa(unescape(encodeURIComponent(opts.attachment.content)));
 
-  const body = [
-    `--${boundary}`,
-    `Content-Disposition: form-data; name="from"`,
-    "",
-    opts.from,
-    `--${boundary}`,
-    `Content-Disposition: form-data; name="to"`,
-    "",
-    opts.to,
-    `--${boundary}`,
-    `Content-Disposition: form-data; name="subject"`,
-    "",
-    opts.subject,
-    `--${boundary}`,
-    `Content-Disposition: form-data; name="html"`,
-    "",
-    opts.html,
-    `--${boundary}`,
-    `Content-Disposition: form-data; name="attachments[0][filename]"`,
-    "",
-    opts.attachment.filename,
-    `--${boundary}`,
-    `Content-Disposition: form-data; name="attachments[0][content]"`,
-    "",
-    base64Content,
-    `--${boundary}--`,
-  ].join("\r\n");
+  const payload = {
+    from: opts.from,
+    to: opts.to,
+    subject: opts.subject,
+    html: opts.html,
+    attachments: [{ filename: opts.attachment.filename, content: base64Content }],
+  };
 
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${opts.apiKey}`,
-      "Content-Type": `multipart/form-data; boundary=${boundary}`,
+      "Content-Type": "application/json",
     },
-    body,
+    body: JSON.stringify(payload),
   });
 
   if (!res.ok) {

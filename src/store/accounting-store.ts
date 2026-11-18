@@ -52,7 +52,7 @@ import {
   updateCategoryReal,
   deleteCategoryReal,
   createPrivateCounterpartyReal,
-  deletePrivateCounterpartyReal,
+  deletePrivateCounterpartyAndTxnsReal,
   addCommentReal,
   adminCreateUserReal,
   adminUpdateUserReal,
@@ -1129,24 +1129,23 @@ export const useAccountingStore = create<AccountingState>((set, get) => ({
     const state = get();
     const cp = state.counterparties.find((c) => c.id === id);
     if (!cp) return { ok: false, error: "طرف حساب یافت نشد." };
-    if (!cp.isShared || cp.ownerUserId !== me) {
+    // فقط طرف‌حساب «شخصی» (isShared=false) که مالک آن کاربر جاری است قابل حذف است
+    if (cp.isShared || cp.ownerUserId !== me) {
       return { ok: false, error: "فقط طرف‌حساب شخصی خودتان قابل حذف است." };
-    }
-    const hasTxns = state.transactions.some((t) => t.counterpartyId === id);
-    if (hasTxns) {
-      return {
-        ok: false,
-        error: "این طرف حساب تراکنش ثبت‌شده دارد و قابل حذف نیست.",
-      };
     }
     if (get().realMode) {
       try {
-        await deletePrivateCounterpartyReal(id);
+        // حذف تراکنش‌ها + طرف‌حساب (با cascade در سمت دیتابیس از طریق RLS)
+        await deletePrivateCounterpartyAndTxnsReal(id);
       } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : "خطا" };
       }
     }
-    set({ counterparties: state.counterparties.filter((c) => c.id !== id) });
+    // به‌روزرسانی state محلی: حذف طرف‌حساب + تمام تراکنش‌های مرتبط
+    set({
+      counterparties: state.counterparties.filter((c) => c.id !== id),
+      transactions: state.transactions.filter((t) => t.counterpartyId !== id),
+    });
     return { ok: true };
   },
 

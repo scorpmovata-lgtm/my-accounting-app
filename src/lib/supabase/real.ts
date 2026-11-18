@@ -450,6 +450,34 @@ export async function deletePrivateCounterpartyReal(id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+// حذف طرف‌حساب شخصی به‌همراه تمام تراکنش‌های ثبت‌شده برای آن
+// (RLS اجازه حذف تراکنش‌های خود کاربر و طرف‌حساب شخصی‌اش را می‌دهد)
+export async function deletePrivateCounterpartyAndTxnsReal(
+  id: string
+): Promise<{ deletedTxns: number }> {
+  const c = getClient();
+  if (!c) throw new Error("حالت واقعی فعال نیست.");
+  const sess = (await c.auth.getSession()).data.session;
+  if (!sess) throw new Error("احراز هویت نشده.");
+  const uid = sess.user.id;
+
+  // ۱) ابتدا تراکنش‌های این طرف‌حسابِ متعلق به کاربر جاری را حذف می‌کنیم
+  //    (RLS: فقط تراکنش‌های خود کاربر قابل حذف هستند — user_id = auth.uid())
+  const { data: delTxns, error: txErr } = await c
+    .from("transactions")
+    .delete()
+    .eq("counterparty_id", id)
+    .eq("user_id", uid)
+    .select("id");
+  if (txErr) throw new Error(txErr.message);
+
+  // ۲) سپس خود طرف‌حساب را حذف می‌کنیم (RLS: cp_own_private_write)
+  const { error: cpErr } = await c.from("counterparties").delete().eq("id", id);
+  if (cpErr) throw new Error(cpErr.message);
+
+  return { deletedTxns: delTxns?.length ?? 0 };
+}
+
 // ---------------------------------------------------------------------------
 // کامنت روی تراکنش (RLS: نویسنده + تراکنش مرئی)
 // ---------------------------------------------------------------------------
