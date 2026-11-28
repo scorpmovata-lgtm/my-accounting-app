@@ -329,7 +329,7 @@ export function SetupTab() {
         <CardContent className="pt-0 space-y-3">
           {/* دانلود کد frontend */}
           <a
-            href="/my-accounting-app-v2.zip?v=27"
+            href="/my-accounting-app-v2.zip?v=28"
             download
             className="flex items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/10 p-3 transition-colors hover:bg-primary/20 dark:border-primary/30 dark:bg-primary/15 dark:hover:bg-primary/25"
           >
@@ -346,7 +346,7 @@ export function SetupTab() {
                 </div>
               </div>
             </div>
-            <Badge className="bg-primary text-primary-foreground">my-accounting-app-v2.zip (v3.9)</Badge>
+            <Badge className="bg-primary text-primary-foreground">my-accounting-app-v2.zip (v3.9.1)</Badge>
           </a>
           <div className="rounded-md bg-muted/50 border p-3 text-xs text-foreground space-y-1">
             <div className="flex items-center gap-1.5 font-medium">
